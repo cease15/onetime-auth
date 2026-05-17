@@ -13,6 +13,12 @@ from .mint import SealedEnvelope
 
 
 @dataclass
+class SweepResult:
+    nonces_deleted: int
+    credentials_deleted: int
+
+
+@dataclass
 class CredentialRecord:
     credential_id: str  # base64url
     verifier_hash: bytes
@@ -31,6 +37,7 @@ class CredentialStore(Protocol):
     async def put(self, record: CredentialRecord) -> None: ...
     async def consume(self, credential_id: str) -> Optional[CredentialRecord]: ...
     async def mark_nonce(self, nonce: bytes, ttl_s: int) -> bool: ...
+    async def sweep_expired(self, now: Optional[float] = None) -> "SweepResult": ...
 
 
 class SQLiteStore:
@@ -176,6 +183,31 @@ class SQLiteStore:
             finally:
                 conn.close()
 
+    async def sweep_expired(self, now: Optional[float] = None) -> "SweepResult":
+        """Delete expired or already-consumed records.
+
+        Returns the count of nonces and credentials deleted. Safe to call
+        from a background loop; the per-call cost is one indexed range scan
+        on each table.
+        """
+        cutoff = now if now is not None else time.time()
+        async with self._lock:
+            conn = self._conn()
+            try:
+                nonces_deleted = conn.execute(
+                    "DELETE FROM nonces WHERE expires_at < ?", (cutoff,)
+                ).rowcount
+                creds_deleted = conn.execute(
+                    "DELETE FROM credentials WHERE used = 1 OR expires_at < ?",
+                    (cutoff,),
+                ).rowcount
+                return SweepResult(
+                    nonces_deleted=nonces_deleted,
+                    credentials_deleted=creds_deleted,
+                )
+            finally:
+                conn.close()
+
 
 def _serialize_record(record: CredentialRecord) -> bytes:
     return json.dumps(
@@ -245,3 +277,7 @@ class RedisStore:
             self._nonce_key(nonce), b"1", ex=ttl_s, nx=True
         )
         return bool(result)
+
+    async def sweep_expired(self, now: Optional[float] = None) -> SweepResult:
+        """No-op: Redis evicts expired keys automatically via TTL."""
+        return SweepResult(nonces_deleted=0, credentials_deleted=0)

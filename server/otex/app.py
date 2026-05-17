@@ -23,6 +23,7 @@ from .kms import LocalKEK
 from .observability import install_metrics
 from .rate_limit import install_rate_limiter
 from .store import SQLiteStore
+from .sweeper import make_lifespan
 
 
 # Env var that gates inclusion of DevModeIdentity in production_identity_chain.
@@ -40,6 +41,8 @@ def create_app(
     policy: Optional[AuthorizationPolicy] = None,
     rate_limit_capacity: float = 60.0,
     rate_limit_refill_per_second: float = 1.0,
+    sweep_interval_s: float = 60.0,
+    sweep_enabled: bool = True,
 ) -> FastAPI:
     """Build the Broker FastAPI app.
 
@@ -57,7 +60,11 @@ def create_app(
         Configured FastAPI app. The wired identity verifier is exposed at
         ``app.state.identity_verifier`` for introspection in tests.
     """
-    app = FastAPI(title="onetime-auth Broker", version="0.1.0")
+    app = FastAPI(
+        title="onetime-auth Broker",
+        version="0.1.0",
+        lifespan=make_lifespan(interval_s=sweep_interval_s, enabled=sweep_enabled),
+    )
 
     if db_path is None:
         db_path = str(Path(tempfile.gettempdir()) / "otex-dev.db")
@@ -119,12 +126,14 @@ def create_app_from_env() -> FastAPI:
     """
     capacity = float(os.environ.get("OTEX_RATE_LIMIT_CAPACITY", "60"))
     refill = float(os.environ.get("OTEX_RATE_LIMIT_REFILL_PER_SECOND", "1"))
+    sweep = float(os.environ.get("OTEX_SWEEP_INTERVAL_S", "60"))
     return create_app(
         db_path=os.environ.get("OTEX_DB_PATH"),
         kek_dir=os.environ.get("OTEX_KEK_DIR"),
         audit_path=os.environ.get("OTEX_AUDIT_PATH"),
         rate_limit_capacity=capacity,
         rate_limit_refill_per_second=refill,
+        sweep_interval_s=sweep,
     )
 
 
