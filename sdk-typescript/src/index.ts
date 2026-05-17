@@ -5,6 +5,14 @@
  * Real deployments will plug in mTLS or a JWT bearer.
  */
 
+export {
+  parseCredential,
+  base64urlEncode,
+  base64urlDecode,
+  CredentialFormatError,
+} from "./credential.js";
+export type { ParsedCredential } from "./credential.js";
+
 export type PayloadKind = "auth" | "secret" | "data";
 
 export interface ExchangeResult {
