@@ -20,6 +20,7 @@ from .identity import (
     MTLSHeaderVerifier,
 )
 from .kms import LocalKEK
+from .observability import install_metrics
 from .store import SQLiteStore
 
 
@@ -84,12 +85,35 @@ def create_app(
         policy=policy,
     )
     app.include_router(router)
+    install_metrics(app)
 
     @app.get("/v1/healthz")
     async def healthz() -> dict:
         return {"status": "ok"}
 
     return app
+
+
+def create_app_from_env() -> FastAPI:
+    """Create the Broker app from OTEX_* environment variables.
+
+    Used as the uvicorn factory entry point in container deployments:
+
+        uvicorn otex.app:create_app_from_env --factory
+
+    Recognized vars:
+        OTEX_DB_PATH    -- SQLite credential store path
+        OTEX_KEK_DIR    -- Directory holding local KEK material
+        OTEX_AUDIT_PATH -- JSONL audit log path (falls back to in-memory)
+
+    Identity wiring is intentionally left to operators: build a verifier with
+    :func:`production_identity_chain` and inject it via a custom factory.
+    """
+    return create_app(
+        db_path=os.environ.get("OTEX_DB_PATH"),
+        kek_dir=os.environ.get("OTEX_KEK_DIR"),
+        audit_path=os.environ.get("OTEX_AUDIT_PATH"),
+    )
 
 
 def production_identity_chain(
