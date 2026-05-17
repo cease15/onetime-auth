@@ -2,12 +2,29 @@
 from __future__ import annotations
 
 import base64
+import re
 import time
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
+
+
+_FRACTIONAL_SECONDS_RE = re.compile(r"\.(\d{1,9})")
+
+
+def _normalize_iso8601(s: str) -> str:
+    """Make an ISO 8601 timestamp parseable by datetime.fromisoformat.
+
+    Python 3.9-3.10 reject Z suffix and fractional seconds longer than 6
+    digits. We rewrite ``Z`` to ``+00:00`` and clamp fractional precision to
+    microseconds. Other SDKs (notably Go's RFC3339Nano) emit nanoseconds.
+    """
+    s = s.replace("Z", "+00:00")
+    return _FRACTIONAL_SECONDS_RE.sub(
+        lambda m: "." + m.group(1)[:6].ljust(6, "0"), s, count=1,
+    )
 
 from . import mint
 from .audit import AuditLog
@@ -66,7 +83,7 @@ def _problem(code: int, slug: str, title: str) -> HTTPException:
 
 def _check_timestamp(iso_ts: str, now: float) -> None:
     try:
-        ts = datetime.fromisoformat(iso_ts.replace("Z", "+00:00")).timestamp()
+        ts = datetime.fromisoformat(_normalize_iso8601(iso_ts)).timestamp()
     except Exception:
         raise _problem(400, "malformed", "invalid timestamp")
     if abs(now - ts) > TIMESTAMP_SKEW_SECONDS:

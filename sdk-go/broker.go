@@ -54,7 +54,10 @@ type BrokerError struct {
 }
 
 func (e *BrokerError) Error() string {
-	return fmt.Sprintf("broker error: %d", e.Status)
+	if title, ok := e.Problem["title"].(string); ok && title != "" {
+		return fmt.Sprintf("broker error: %d %s", e.Status, title)
+	}
+	return fmt.Sprintf("broker error: %d (body: %v)", e.Status, e.Problem)
 }
 
 type BrokerClient struct {
@@ -87,7 +90,10 @@ func freshNonce() (string, error) {
 }
 
 func nowISO() string {
-	return time.Now().UTC().Format(time.RFC3339Nano)
+	// Microsecond precision — matches what Python's datetime.fromisoformat
+	// accepts on stdlib (pre-3.11). Nanosecond precision (RFC3339Nano) trips
+	// older brokers that haven't normalized the fractional component.
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")
 }
 
 func (c *BrokerClient) Exchange(audience string, opts ExchangeOptions) (*ExchangeResult, error) {
