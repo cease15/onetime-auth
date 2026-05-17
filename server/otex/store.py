@@ -1,0 +1,177 @@
+"""Pluggable credential storage. Ships SQLite for the reference impl."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional, Protocol, Union
+
+from .mint import SealedEnvelope
+
+
+@dataclass
+class CredentialRecord:
+    credential_id: str  # base64url
+    verifier_hash: bytes
+    audience: str
+    issuer_identity: str
+    payload_kind: str  # "auth" | "secret" | "data"
+    purpose: str
+    envelope: Optional[SealedEnvelope]
+    expires_at: float  # unix epoch seconds
+
+    def is_expired(self, now: Optional[float] = None) -> bool:
+        return (now if now is not None else time.time()) >= self.expires_at
+
+
+class CredentialStore(Protocol):
+    async def put(self, record: CredentialRecord) -> None: ...
+    async def consume(self, credential_id: str) -> Optional[CredentialRecord]: ...
+    async def mark_nonce(self, nonce: bytes, ttl_s: int) -> bool: ...
+
+
+class SQLiteStore:
+    """Reference SQLite-backed store. Single-node only.
+
+    Atomicity is enforced via BEGIN IMMEDIATE transactions; concurrent
+    /open on the same credential produces exactly one success.
+    """
+
+    def __init__(self, path: Union[str, Path]):
+        self._path = str(path)
+        self._lock = asyncio.Lock()
+        self._init_schema()
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._path, isolation_level=None, timeout=5.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        return conn
+
+    def _init_schema(self) -> None:
+        conn = self._conn()
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS credentials (
+                    credential_id TEXT PRIMARY KEY,
+                    verifier_hash BLOB NOT NULL,
+                    audience TEXT NOT NULL,
+                    issuer_identity TEXT NOT NULL,
+                    payload_kind TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    envelope_json TEXT,
+                    expires_at REAL NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS nonces (
+                    nonce BLOB PRIMARY KEY,
+                    expires_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_credentials_expires
+                    ON credentials (expires_at);
+                """
+            )
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _envelope_to_json(env: Optional[SealedEnvelope]) -> Optional[str]:
+        if env is None:
+            return None
+        return json.dumps(
+            {
+                "iv": env.iv.hex(),
+                "ciphertext": env.ciphertext.hex(),
+                "kek_id": env.kek_id,
+                "wrapped_dek": env.wrapped_dek.hex(),
+            }
+        )
+
+    @staticmethod
+    def _envelope_from_json(s: Optional[str]) -> Optional[SealedEnvelope]:
+        if s is None:
+            return None
+        d = json.loads(s)
+        return SealedEnvelope(
+            iv=bytes.fromhex(d["iv"]),
+            ciphertext=bytes.fromhex(d["ciphertext"]),
+            kek_id=d["kek_id"],
+            wrapped_dek=bytes.fromhex(d["wrapped_dek"]),
+        )
+
+    async def put(self, record: CredentialRecord) -> None:
+        async with self._lock:
+            conn = self._conn()
+            try:
+                conn.execute(
+                    "INSERT INTO credentials "
+                    "(credential_id, verifier_hash, audience, issuer_identity, "
+                    " payload_kind, purpose, envelope_json, expires_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        record.credential_id,
+                        record.verifier_hash,
+                        record.audience,
+                        record.issuer_identity,
+                        record.payload_kind,
+                        record.purpose,
+                        self._envelope_to_json(record.envelope),
+                        record.expires_at,
+                    ),
+                )
+            finally:
+                conn.close()
+
+    async def consume(self, credential_id: str) -> Optional[CredentialRecord]:
+        async with self._lock:
+            conn = self._conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT verifier_hash, audience, issuer_identity, payload_kind, "
+                    "purpose, envelope_json, expires_at "
+                    "FROM credentials WHERE credential_id = ? AND used = 0",
+                    (credential_id,),
+                ).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    return None
+                conn.execute(
+                    "UPDATE credentials SET used = 1 WHERE credential_id = ?",
+                    (credential_id,),
+                )
+                conn.execute("COMMIT")
+                return CredentialRecord(
+                    credential_id=credential_id,
+                    verifier_hash=row[0],
+                    audience=row[1],
+                    issuer_identity=row[2],
+                    payload_kind=row[3],
+                    purpose=row[4],
+                    envelope=self._envelope_from_json(row[5]),
+                    expires_at=row[6],
+                )
+            finally:
+                conn.close()
+
+    async def mark_nonce(self, nonce: bytes, ttl_s: int) -> bool:
+        async with self._lock:
+            conn = self._conn()
+            try:
+                conn.execute(
+                    "DELETE FROM nonces WHERE expires_at < ?", (time.time(),)
+                )
+                try:
+                    conn.execute(
+                        "INSERT INTO nonces (nonce, expires_at) VALUES (?, ?)",
+                        (nonce, time.time() + ttl_s),
+                    )
+                    return True
+                except sqlite3.IntegrityError:
+                    return False
+            finally:
+                conn.close()
