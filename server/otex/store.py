@@ -1,4 +1,4 @@
-"""Pluggable credential storage. Ships SQLite for the reference impl."""
+"""Pluggable credential storage. Ships SQLite + Redis for the reference impl."""
 from __future__ import annotations
 
 import asyncio
@@ -7,7 +7,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Protocol, Union
+from typing import Any, Optional, Protocol, Union
 
 from .mint import SealedEnvelope
 
@@ -175,3 +175,73 @@ class SQLiteStore:
                     return False
             finally:
                 conn.close()
+
+
+def _serialize_record(record: CredentialRecord) -> bytes:
+    return json.dumps(
+        {
+            "credential_id": record.credential_id,
+            "verifier_hash": record.verifier_hash.hex(),
+            "audience": record.audience,
+            "issuer_identity": record.issuer_identity,
+            "payload_kind": record.payload_kind,
+            "purpose": record.purpose,
+            "envelope": SQLiteStore._envelope_to_json(record.envelope),
+            "expires_at": record.expires_at,
+        }
+    ).encode("utf-8")
+
+
+def _deserialize_record(raw: bytes) -> CredentialRecord:
+    d = json.loads(raw.decode("utf-8"))
+    return CredentialRecord(
+        credential_id=d["credential_id"],
+        verifier_hash=bytes.fromhex(d["verifier_hash"]),
+        audience=d["audience"],
+        issuer_identity=d["issuer_identity"],
+        payload_kind=d["payload_kind"],
+        purpose=d["purpose"],
+        envelope=SQLiteStore._envelope_from_json(d["envelope"]),
+        expires_at=d["expires_at"],
+    )
+
+
+class RedisStore:
+    """Redis-backed credential store. Production-grade single-region.
+
+    Atomicity via GETDEL on consume (Redis 6.2+); SET NX EX for put and nonce mark.
+    """
+
+    def __init__(self, redis_client: Any, prefix: str = "otex:"):
+        """redis_client must be a redis.asyncio.Redis (or compatible) instance."""
+        self._r = redis_client
+        self._prefix = prefix
+
+    def _cred_key(self, credential_id: str) -> str:
+        return f"{self._prefix}cred:{credential_id}"
+
+    def _nonce_key(self, nonce: bytes) -> str:
+        return f"{self._prefix}nonce:{nonce.hex()}"
+
+    async def put(self, record: CredentialRecord) -> None:
+        ttl = max(1, int(record.expires_at - time.time()))
+        await self._r.set(
+            self._cred_key(record.credential_id),
+            _serialize_record(record),
+            ex=ttl,
+            nx=True,
+        )
+
+    async def consume(self, credential_id: str) -> Optional[CredentialRecord]:
+        raw = await self._r.getdel(self._cred_key(credential_id))
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            raw = raw.encode("utf-8")
+        return _deserialize_record(raw)
+
+    async def mark_nonce(self, nonce: bytes, ttl_s: int) -> bool:
+        result = await self._r.set(
+            self._nonce_key(nonce), b"1", ex=ttl_s, nx=True
+        )
+        return bool(result)
