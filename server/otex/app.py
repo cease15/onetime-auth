@@ -43,6 +43,7 @@ def create_app(
     rate_limit_refill_per_second: float = 1.0,
     sweep_interval_s: float = 60.0,
     sweep_enabled: bool = True,
+    enable_tracing: bool = False,
 ) -> FastAPI:
     """Build the Broker FastAPI app.
 
@@ -101,6 +102,9 @@ def create_app(
         capacity=rate_limit_capacity,
         refill_per_second=rate_limit_refill_per_second,
     )
+    if enable_tracing:
+        from .tracing import install_tracing
+        install_tracing(app)
 
     @app.get("/v1/healthz")
     async def healthz() -> dict:
@@ -127,6 +131,7 @@ def create_app_from_env() -> FastAPI:
     capacity = float(os.environ.get("OTEX_RATE_LIMIT_CAPACITY", "60"))
     refill = float(os.environ.get("OTEX_RATE_LIMIT_REFILL_PER_SECOND", "1"))
     sweep = float(os.environ.get("OTEX_SWEEP_INTERVAL_S", "60"))
+    tracing = os.environ.get("OTEX_OTEL_ENABLE") == "1"
     return create_app(
         db_path=os.environ.get("OTEX_DB_PATH"),
         kek_dir=os.environ.get("OTEX_KEK_DIR"),
@@ -134,6 +139,7 @@ def create_app_from_env() -> FastAPI:
         rate_limit_capacity=capacity,
         rate_limit_refill_per_second=refill,
         sweep_interval_s=sweep,
+        enable_tracing=tracing,
     )
 
 

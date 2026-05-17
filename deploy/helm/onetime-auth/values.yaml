@@ -1,0 +1,93 @@
+# Default values for the onetime-auth chart.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/example/otex-broker
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  fsGroup: 1000
+
+securityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8000
+
+# Broker config -> OTEX_* env vars.
+config:
+  # If you set an external Redis URL via OTEX_REDIS_URL the broker uses Redis
+  # for storage; otherwise it falls back to ephemeral SQLite (single-pod).
+  redisUrl: ""
+
+  # Rate limiter (per-source-IP token bucket).
+  rateLimitCapacity: 60
+  rateLimitRefillPerSecond: 1
+
+  # Background sweep that deletes expired/used records.
+  sweepIntervalSeconds: 60
+
+  # Set true and install with the [otel] extra to enable OpenTelemetry.
+  otelEnable: false
+  otelExporterOtlpEndpoint: ""
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+
+probes:
+  liveness:
+    path: /v1/healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    path: /v1/healthz
+    initialDelaySeconds: 2
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 2
+
+# Set true if you run prometheus-operator and want auto-scrape via a
+# ServiceMonitor object.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

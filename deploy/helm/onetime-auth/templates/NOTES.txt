@@ -1,0 +1,23 @@
+Thanks for installing {{ .Chart.Name }}.
+
+The Broker is exposed inside the cluster as:
+  Service: {{ include "onetime-auth.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}
+
+The Broker speaks plain HTTP. In production, run it behind an mTLS-terminating
+ingress (nginx-ingress with auth-tls annotations, istio, etc.) and configure
+the proxy to forward:
+    X-SSL-Client-Verify: SUCCESS
+    X-SSL-Client-S-DN:   <client subject DN>
+to match MTLSHeaderVerifier's contract.
+
+Forward the local port to try it:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "onetime-auth.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  curl -H "X-Dev-Identity: dev" http://localhost:{{ .Values.service.port }}/v1/healthz
+
+Metrics:
+  GET /v1/metrics  (Prometheus exposition format)
+
+{{- if .Values.serviceMonitor.enabled }}
+A ServiceMonitor has been created. Make sure prometheus-operator's selector
+matches the chart's labels.
+{{- end }}

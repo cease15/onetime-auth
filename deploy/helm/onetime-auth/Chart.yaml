@@ -1,0 +1,16 @@
+apiVersion: v2
+name: onetime-auth
+description: Single-use credential exchange broker (onetime-auth)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/example/onetime-auth
+sources:
+  - https://github.com/example/onetime-auth
+maintainers:
+  - name: onetime-auth contributors
+keywords:
+  - auth
+  - secrets
+  - one-time-password
+  - mtls
