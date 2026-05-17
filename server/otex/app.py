@@ -21,6 +21,7 @@ from .identity import (
 )
 from .kms import LocalKEK
 from .observability import install_metrics
+from .rate_limit import install_rate_limiter
 from .store import SQLiteStore
 
 
@@ -37,6 +38,8 @@ def create_app(
     audit_path: Optional[str] = None,
     identity_verifier: Optional[IdentityVerifier] = None,
     policy: Optional[AuthorizationPolicy] = None,
+    rate_limit_capacity: float = 60.0,
+    rate_limit_refill_per_second: float = 1.0,
 ) -> FastAPI:
     """Build the Broker FastAPI app.
 
@@ -86,6 +89,11 @@ def create_app(
     )
     app.include_router(router)
     install_metrics(app)
+    install_rate_limiter(
+        app,
+        capacity=rate_limit_capacity,
+        refill_per_second=rate_limit_refill_per_second,
+    )
 
     @app.get("/v1/healthz")
     async def healthz() -> dict:
@@ -109,10 +117,14 @@ def create_app_from_env() -> FastAPI:
     Identity wiring is intentionally left to operators: build a verifier with
     :func:`production_identity_chain` and inject it via a custom factory.
     """
+    capacity = float(os.environ.get("OTEX_RATE_LIMIT_CAPACITY", "60"))
+    refill = float(os.environ.get("OTEX_RATE_LIMIT_REFILL_PER_SECOND", "1"))
     return create_app(
         db_path=os.environ.get("OTEX_DB_PATH"),
         kek_dir=os.environ.get("OTEX_KEK_DIR"),
         audit_path=os.environ.get("OTEX_AUDIT_PATH"),
+        rate_limit_capacity=capacity,
+        rate_limit_refill_per_second=refill,
     )
 
 
