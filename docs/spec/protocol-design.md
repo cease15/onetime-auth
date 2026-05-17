@@ -226,8 +226,7 @@ All error responses use RFC 7807 Problem Details (`application/problem+json`).
 ```
 onetime-auth/
 ├── docs/
-│   ├── superpowers/specs/      # design specs (this file)
-│   └── spec/                   # generated protocol reference (later)
+│   └── spec/                   # design specs (this file lives here)
 ├── server/                     # Python reference Broker (FastAPI + uvicorn)
 │   ├── api/                    # exchange.py, open.py, ops.py
 │   ├── identity/               # mtls.py, jwt.py, policy.py
