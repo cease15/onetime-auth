@@ -16,7 +16,7 @@ Two modes via a single endpoint pair:
   proof of authorized hand-off.
 
 The full design is at
-[`docs/superpowers/specs/2026-05-16-onetime-auth-protocol-design.md`](docs/superpowers/specs/2026-05-16-onetime-auth-protocol-design.md).
+[`docs/spec/protocol-design.md`](docs/spec/protocol-design.md).
 
 ## Status
 
@@ -166,7 +166,7 @@ CI (`.github/workflows/ci.yml`) runs all four jobs (`python`, `typescript`,
 
 ```
 .
-├── docs/superpowers/specs/   # design spec (source of truth)
+├── docs/spec/                # design spec (source of truth)
 ├── server/                   # Python FastAPI broker + tests
 │   └── otex/
 │       ├── api.py            # /v1/exchange + /v1/open routes
