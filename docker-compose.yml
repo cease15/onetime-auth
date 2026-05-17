@@ -1,0 +1,67 @@
+# docker-compose.yml — full local production-style stack:
+#
+#   broker  — onetime-auth Broker (FastAPI)
+#   redis   — credential + nonce store (single-region production backend)
+#   nginx   — mTLS-terminating reverse proxy, forwards client-cert headers
+#
+# Generate dev certificates first:
+#   ./scripts/gen-dev-certs.sh
+# Then:
+#   docker compose up --build
+#
+# Talk to it (mTLS):
+#   curl --cacert nginx/certs/ca.crt \
+#        --cert nginx/certs/client.crt --key nginx/certs/client.key \
+#        https://localhost:8443/v1/healthz
+
+services:
+  broker:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    environment:
+      OTEX_DB_PATH: /data/otex.db
+      OTEX_KEK_DIR: /data/keks
+      OTEX_AUDIT_PATH: /data/audit.jsonl
+      # DevModeIdentity stays gated unless explicitly enabled. The mTLS proxy
+      # in front of the Broker is the real production identity.
+      # OTEX_DEV_MODE: "1"
+    volumes:
+      - broker-data:/data
+    expose:
+      - "8000"
+    networks:
+      - internal
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    expose:
+      - "6379"
+    networks:
+      - internal
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    depends_on:
+      - broker
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - internal
+    restart: unless-stopped
+
+volumes:
+  broker-data:
+  redis-data:
+
+networks:
+  internal:
+    driver: bridge
